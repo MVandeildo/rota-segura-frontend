@@ -1,54 +1,196 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from '../pages/Sidebar';
+import MapaMonteiro from '../pages/MapaMonteiro';
+import RotasWizardModal from '../pages/RotasWizardModal';
 import api from '../services/api';
 import './Dashboard.css';
 import './Rotas.css';
 
-const paradaVazia = () => ({
-    id: `${Date.now()}-${Math.random()}`,
-    local: '',
-    embarque: '',
-    desembarque: ''
-});
+const STORAGE_KEYS = {
+    user: '@RotaSegura:user',
+    role: '@RotaSegura:userRole',
+    name: '@RotaSegura:userName',
+    photo: '@RotaSegura:userPhoto',
+};
 
-const formularioVazio = () => ({
-    nome: '',
-    turno: 'MANHA',
-    paradas: [paradaVazia()]
-});
+const PERFIS = {
+    MOTORISTA: 'MOTORISTA',
+    RESPONSAVEL: 'RESPONSAVEL',
+};
 
-const mensagemErro = (error, padrao) => error.response?.data?.erro || padrao;
+const mensagemErro = (error, padrao) =>
+    error?.response?.data?.erro || error?.response?.data?.message || padrao;
 
-const normalizarRota = (rota) => ({
-    id: rota.id,
-    nome: rota.nome,
-    turno: rota.turno || 'MANHA',
-    ativa: rota.ativa !== false,
-    paradas: (rota.paradas || []).map((parada) => ({
-        id: parada.id,
-        local: parada.endereco,
-        embarque: parada.horario_embarque?.slice(0, 5) || '',
-        desembarque: parada.horario_desembarque?.slice(0, 5) || ''
-    }))
-});
+function lerUsuarioArmazenado() {
+    const fontes = [
+        localStorage.getItem(STORAGE_KEYS.user),
+        sessionStorage.getItem(STORAGE_KEYS.user),
+    ];
+
+    for (const bruto of fontes) {
+        if (!bruto) continue;
+        try {
+            const parsed = JSON.parse(bruto);
+            const usuario = parsed?.usuario ?? parsed?.user ?? parsed;
+            if (usuario && (usuario.id || usuario.nome || usuario.email || usuario.perfil)) {
+                return usuario;
+            }
+        } catch {
+            // Ignora JSON malformado
+        }
+    }
+
+    return null;
+}
+
+function obterFotoSalva(usuarioSalvo = null) {
+    const direta = localStorage.getItem(STORAGE_KEYS.photo);
+    if (direta) return direta;
+
+    if (usuarioSalvo?.foto_url || usuarioSalvo?.avatar_url) {
+        return usuarioSalvo.foto_url || usuarioSalvo.avatar_url;
+    }
+
+    try {
+        const rawUser =
+            localStorage.getItem(STORAGE_KEYS.user) ||
+            sessionStorage.getItem(STORAGE_KEYS.user);
+        if (rawUser) {
+            const parsed = JSON.parse(rawUser);
+            const usuario = parsed?.usuario ?? parsed?.user ?? parsed;
+            return usuario?.foto_url || usuario?.avatar_url || '';
+        }
+    } catch {
+        // Ignora JSON malformado
+    }
+
+    return '';
+}
+
+function formatarPerfilLabel(perfil) {
+    const normalizado = String(perfil || '').trim().toUpperCase();
+    if (normalizado === PERFIS.RESPONSAVEL) return 'Responsável';
+    if (normalizado === PERFIS.MOTORISTA) return 'Motorista';
+    return normalizado ? normalizado.toLowerCase() : 'Responsável';
+}
+
+function pertenceAoUsuario(aluno, usuarioId) {
+    if (!usuarioId || !aluno || typeof aluno !== 'object') return false;
+
+    const donoId =
+        aluno.responsavel_id ??
+        aluno.responsavelId ??
+        aluno.usuario_id ??
+        aluno.usuarioId ??
+        aluno.user_id ??
+        aluno.userId ??
+        null;
+
+    return donoId !== null && donoId !== undefined && donoId !== '' && Number(donoId) === Number(usuarioId);
+}
+
+function extrairLista(data, chaves = []) {
+    if (Array.isArray(data)) return data;
+    for (const chave of chaves) {
+        if (Array.isArray(data?.[chave])) return data[chave];
+    }
+    return null;
+}
+
+function normalizarParada(parada, rotaId, index) {
+    const horarioCurto = (valor) => (typeof valor === 'string' ? valor.slice(0, 5) : '');
+
+    return {
+        id: parada.id ?? `${rotaId || 'p'}-${index}`,
+        local: parada.endereco || parada.titulo || '',
+        embarque:
+            horarioCurto(parada.horario_embarque) ||
+            (parada.acao === 'embarque' ? horarioCurto(parada.horario) : ''),
+        desembarque:
+            horarioCurto(parada.horario_desembarque) ||
+            (parada.acao === 'chegada' || parada.acao === 'desembarque'
+                ? horarioCurto(parada.horario)
+                : ''),
+    };
+}
+
+function normalizarRota(rota) {
+    return {
+        id: rota.id ?? Date.now(),
+        nome: rota.nome,
+        turno: rota.turno || 'MANHA',
+        ativa: rota.ativa !== false,
+        lat: rota.lat ?? rota.latitude ?? null,
+        lng: rota.lng ?? rota.longitude ?? null,
+        emAndamento: Boolean(
+            rota.em_andamento || rota.emAndamento || rota.status_viagem === 'EM_ANDAMENTO'
+        ),
+        paradas: Array.isArray(rota.paradas)
+            ? rota.paradas.map((parada, index) => normalizarParada(parada, rota.id, index))
+            : [],
+    };
+}
+
+function obterIniciais(nome) {
+    return (
+        nome
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((parte) => parte[0])
+            .join('')
+            .toUpperCase() || 'US'
+    );
+}
+
+async function buscarIdsRotasDoResponsavel(usuarioId) {
+    if (!usuarioId) return new Set();
+
+    try {
+        const resposta = await api.get('/api/alunos');
+        const listaAlunos = extrairLista(resposta.data, ['alunos', 'estudantes', 'data']) || [];
+        const alunosDoResponsavel = listaAlunos.filter((aluno) =>
+            pertenceAoUsuario(aluno, usuarioId)
+        );
+
+        return new Set(
+            alunosDoResponsavel
+                .map((aluno) => Number(aluno.rota_id))
+                .filter((id) => Number.isInteger(id) && id > 0)
+        );
+    } catch {
+        return new Set();
+    }
+}
 
 export default function Rotas() {
     const navigate = useNavigate();
-    const userRole = localStorage.getItem('@RotaSegura:userRole') || 'responsavel';
-    const userName = localStorage.getItem('@RotaSegura:userName') || 'Usuário';
-    const podeGerenciar = ['administrador', 'admin', 'gestor'].includes(userRole.toLowerCase());
-    
+    const usuarioSalvo = useMemo(() => lerUsuarioArmazenado(), []);
+
+    const perfilUpper = String(
+        usuarioSalvo?.perfil || localStorage.getItem(STORAGE_KEYS.role) || PERFIS.RESPONSAVEL
+    )
+        .trim()
+        .toUpperCase();
+
+    const userRole = formatarPerfilLabel(perfilUpper);
+    const userName =
+        usuarioSalvo?.nome || localStorage.getItem(STORAGE_KEYS.name) || 'Usuário';
+    const [userPhoto, setUserPhoto] = useState(() => obterFotoSalva(usuarioSalvo));
+    const podeGerenciar = perfilUpper === PERFIS.MOTORISTA;
+    const iniciais = useMemo(() => obterIniciais(userName), [userName]);
+
     const [rotas, setRotas] = useState([]);
     const [carregando, setCarregando] = useState(true);
-    const [salvando, setSalvando] = useState(false);
-    
     const [erro, setErro] = useState('');
     const [busca, setBusca] = useState('');
     const [filtro, setFiltro] = useState('ativas');
     const [modalAberto, setModalAberto] = useState(false);
-    const [rotaEmEdicao, setRotaEmEdicao] = useState(null);
-    const [formulario, setFormulario] = useState(formularioVazio);
+
+    useEffect(() => {
+        setUserPhoto(obterFotoSalva(usuarioSalvo));
+    }, [usuarioSalvo]);
 
     useEffect(() => {
         let ativo = true;
@@ -56,133 +198,136 @@ export default function Rotas() {
         const carregarDados = async () => {
             setCarregando(true);
             setErro('');
+
             try {
+                let idsRotasPermitidas = null;
+
+                if (perfilUpper === PERFIS.RESPONSAVEL) {
+                    idsRotasPermitidas = await buscarIdsRotasDoResponsavel(usuarioSalvo?.id);
+                    if (idsRotasPermitidas.size === 0) {
+                        if (ativo) setRotas([]);
+                        return;
+                    }
+                }
+
                 const respostaRotas = await api.get('/api/rotas');
                 if (!ativo) return;
-                if (!Array.isArray(respostaRotas.data)) {
+
+                const listaRotasBruta = extrairLista(respostaRotas.data, ['rotas']);
+                if (!listaRotasBruta) {
                     throw new Error('A API retornou um formato inválido para as rotas.');
                 }
-                setRotas(respostaRotas.data.map(normalizarRota));
+
+                const rotasNormalizadas = listaRotasBruta.map(normalizarRota);
+                const rotasFiltradas = idsRotasPermitidas
+                    ? rotasNormalizadas.filter((rota) => idsRotasPermitidas.has(Number(rota.id)))
+                    : rotasNormalizadas;
+
+                setRotas(rotasFiltradas);
             } catch (error) {
                 console.error('Não foi possível carregar os dados das rotas:', error);
-                if (ativo) setErro(mensagemErro(error, 'Não foi possível carregar as rotas. Tente novamente.'));
+                if (ativo) {
+                    setErro(
+                        mensagemErro(error, 'Não foi possível carregar as rotas. Tente novamente.')
+                    );
+                }
             } finally {
                 if (ativo) setCarregando(false);
             }
         };
 
         carregarDados();
-        return () => { ativo = false; };
-    }, []);
+        return () => {
+            ativo = false;
+        };
+    }, [perfilUpper, usuarioSalvo?.id]);
 
     const rotasVisiveis = useMemo(() => {
         const termo = busca.trim().toLocaleLowerCase('pt-BR');
+
         return rotas.filter((rota) => {
             if (!podeGerenciar && !rota.ativa) return false;
             if (filtro === 'ativas' && !rota.ativa) return false;
             if (filtro === 'inativas' && rota.ativa) return false;
             if (!termo) return true;
 
-            const conteudo = [
-                rota.nome,
-                ...rota.paradas.map((parada) => parada.local)
-            ].join(' ').toLocaleLowerCase('pt-BR');
+            const conteudo = [rota.nome, ...rota.paradas.map((parada) => parada.local)]
+                .join(' ')
+                .toLocaleLowerCase('pt-BR');
+
             return conteudo.includes(termo);
         });
     }, [busca, filtro, podeGerenciar, rotas]);
 
-    const abrirCadastro = (rota = null) => {
+    const rotasAtivasVisiveis = useMemo(
+        () => rotasVisiveis.filter((rota) => rota.ativa),
+        [rotasVisiveis]
+    );
+
+    const totalParadasAtivas = useMemo(
+        () => rotasAtivasVisiveis.reduce((total, rota) => total + rota.paradas.length, 0),
+        [rotasAtivasVisiveis]
+    );
+
+    const vansEmRota = useMemo(
+        () =>
+            rotasAtivasVisiveis
+                .filter((rota) => rota.emAndamento && rota.lat !== null && rota.lng !== null)
+                .map((rota) => ({
+                    id: rota.id,
+                    nome: rota.nome,
+                    lat: rota.lat,
+                    lng: rota.lng,
+                    status: `Turno: ${rota.turno}`,
+                })),
+        [rotasAtivasVisiveis]
+    );
+
+    const abrirCadastro = useCallback(() => {
         if (!podeGerenciar) return;
         setErro('');
-        setRotaEmEdicao(rota);
-        setFormulario(rota ? {
-            nome: rota.nome,
-            turno: rota.turno || 'MANHA',
-            paradas: rota.paradas.length
-                ? rota.paradas.map((parada) => ({ ...parada }))
-                : [paradaVazia()]
-        } : formularioVazio());
         setModalAberto(true);
-    };
+    }, [podeGerenciar]);
 
-    const fecharCadastro = () => {
+    const fecharCadastro = useCallback(() => {
         setModalAberto(false);
-        setRotaEmEdicao(null);
-    };
+    }, []);
 
-    const adicionarParada = () => {
-        setFormulario((atual) => ({
-            ...atual,
-            paradas: [...atual.paradas, paradaVazia()]
-        }));
-    };
+    const handleRotaCriada = useCallback((rotaCriada) => {
+        const rotaNormalizada = normalizarRota({
+            ativa: true,
+            ...rotaCriada,
+            paradas: rotaCriada?.paradas || [],
+        });
+        setRotas((atuais) => [...atuais, rotaNormalizada]);
+    }, []);
 
-    const removerParada = (id) => {
-        setFormulario((atual) => ({
-            ...atual,
-            paradas: atual.paradas.length > 1 ? atual.paradas.filter((p) => p.id !== id) : atual.paradas
-        }));
-    };
+    const alternarStatus = useCallback(
+        async (rota) => {
+            if (!podeGerenciar) return;
+            setErro('');
 
-    const atualizarParada = (id, campo, valor) => {
-        setFormulario((atual) => ({
-            ...atual,
-            paradas: atual.paradas.map((parada) => (
-                parada.id === id ? { ...parada, [campo]: valor } : parada
-            ))
-        }));
-    };
+            try {
+                const resposta = await api.patch(`/api/rotas/${rota.id}/status`, {
+                    ativa: !rota.ativa,
+                });
+                const atualizada = normalizarRota(resposta.data?.rota ?? resposta.data);
+                setRotas((atuais) =>
+                    atuais.map((item) => (item.id === atualizada.id ? atualizada : item))
+                );
+            } catch (error) {
+                console.error('Não foi possível atualizar o status da rota:', error);
+                setErro(mensagemErro(error, 'Não foi possível atualizar o status da rota.'));
+            }
+        },
+        [podeGerenciar]
+    );
 
-    const salvarCadastro = async (event) => {
-        event.preventDefault();
-        if (!podeGerenciar || salvando) return;
-
-        setSalvando(true);
-        setErro('');
-        const dadosRota = {
-            nome: formulario.nome.trim(),
-            turno: formulario.turno,
-            ativa: rotaEmEdicao?.ativa ?? true,
-            paradas: formulario.paradas.map((parada) => ({
-                endereco: parada.local.trim(),
-                horario_embarque: parada.embarque,
-                horario_desembarque: parada.desembarque
-            }))
-        };
-
-        try {
-            const resposta = rotaEmEdicao
-                ? await api.put(`/api/rotas/${rotaEmEdicao.id}`, dadosRota)
-                : await api.post('/api/rotas', dadosRota);
-            const rotaSalva = normalizarRota(resposta.data);
-            setRotas((atuais) => (
-                rotaEmEdicao
-                    ? atuais.map((rota) => rota.id === rotaSalva.id ? rotaSalva : rota)
-                    : [...atuais, rotaSalva]
-            ));
-            fecharCadastro();
-        } catch (error) {
-            console.error('Não foi possível salvar a rota:', error);
-            setErro(mensagemErro(error, 'Não foi possível salvar a rota. Tente novamente.'));
-        } finally {
-            setSalvando(false);
-        }
-    };
-
-    const alternarStatus = async (rota) => {
-        if (!podeGerenciar) return;
-        setErro('');
-        try {
-            const resposta = await api.patch(`/api/rotas/${rota.id}/status`, { ativa: !rota.ativa });
-            const atualizada = normalizarRota(resposta.data);
-            setRotas((atuais) => atuais.map((item) => item.id === atualizada.id ? atualizada : item));
-        } catch (error) {
-            console.error('Não foi possível atualizar o status da rota:', error);
-            setErro(mensagemErro(error, 'Não foi possível atualizar o status da rota.'));
-        }
-    };
-
-    const iniciais = userName.trim().split(/\s+/).slice(0, 2).map((parte) => parte[0]).join('').toUpperCase();
+    const mensagemVazia = busca
+        ? 'Tente ajustar sua busca ou os filtros.'
+        : perfilUpper === PERFIS.RESPONSAVEL
+            ? 'Não há rotas vinculadas aos estudantes da sua conta ainda.'
+            : 'As rotas cadastradas aparecerão aqui.';
 
     return (
         <div className="dashboard-container">
@@ -196,20 +341,50 @@ export default function Rotas() {
                     </div>
                     <div className="header-user-actions">
                         <span className="rotas-role">{userRole}</span>
-                        <div className="user-avatar-initials" aria-label={`Usuário ${userName}`}>{iniciais || 'US'}</div>
+                        <div
+                            className="user-avatar-initials"
+                            aria-label={`Usuário ${userName}`}
+                            style={{ overflow: 'hidden' }}
+                        >
+                            {userPhoto ? (
+                                <img
+                                    src={userPhoto}
+                                    alt={`Foto de ${userName}`}
+                                    style={{
+                                        width: '100%',
+                                        height: '100%',
+                                        objectFit: 'cover',
+                                        display: 'block'
+                                    }}
+                                    onError={() => setUserPhoto('')}
+                                />
+                            ) : (
+                                iniciais
+                            )}
+                        </div>
                     </div>
                 </header>
 
-                {erro && <div className="rotas-alert" role="alert">{erro}</div>}
+                {erro && (
+                    <div className="rotas-alert" role="alert">
+                        {erro}
+                    </div>
+                )}
 
                 <section className="rotas-summary" aria-label="Resumo das rotas">
                     <div className="rotas-summary-card">
                         <span className="rotas-summary-icon">🚌</span>
-                        <div><strong>{rotasVisiveis.filter((rota) => rota.ativa).length}</strong><span>Rotas ativas</span></div>
+                        <div>
+                            <strong>{rotasAtivasVisiveis.length}</strong>
+                            <span>Rotas ativas</span>
+                        </div>
                     </div>
                     <div className="rotas-summary-card">
                         <span className="rotas-summary-icon">📍</span>
-                        <div><strong>{rotasVisiveis.filter((rota) => rota.ativa).reduce((total, rota) => total + rota.paradas.length, 0)}</strong><span>Pontos de parada</span></div>
+                        <div>
+                            <strong>{totalParadasAtivas}</strong>
+                            <span>Pontos de parada</span>
+                        </div>
                     </div>
                 </section>
 
@@ -224,41 +399,59 @@ export default function Rotas() {
                             aria-label="Buscar rotas"
                         />
                     </div>
-                    <div className="rotas-toolbar-actions">
-                        {podeGerenciar && (
-                            <select value={filtro} onChange={(event) => setFiltro(event.target.value)} aria-label="Filtrar por status">
+                    {podeGerenciar && (
+                        <div className="rotas-toolbar-actions">
+                            <select
+                                value={filtro}
+                                onChange={(event) => setFiltro(event.target.value)}
+                                aria-label="Filtrar por status"
+                            >
                                 <option value="ativas">Rotas ativas</option>
                                 <option value="inativas">Rotas inativas</option>
                                 <option value="todas">Todas as rotas</option>
                             </select>
-                        )}
-                        {podeGerenciar && (
-                            <button className="rotas-primary-button" onClick={() => abrirCadastro()}>
+                            <button
+                                type="button"
+                                className="rotas-primary-button"
+                                onClick={abrirCadastro}
+                            >
                                 <span aria-hidden="true">＋</span> Nova rota
                             </button>
-                        )}
-                    </div>
+                        </div>
+                    )}
                 </section>
 
                 {carregando ? (
-                    <div className="rotas-empty"><span aria-hidden="true">⏳</span><h2>Carregando rotas...</h2></div>
+                    <div className="rotas-empty">
+                        <span aria-hidden="true">⏳</span>
+                        <h2>Carregando rotas...</h2>
+                    </div>
                 ) : rotasVisiveis.length === 0 ? (
                     <div className="rotas-empty">
                         <span aria-hidden="true">🧭</span>
                         <h2>Nenhuma rota encontrada</h2>
-                        <p>{busca ? 'Tente ajustar sua busca ou os filtros.' : 'As rotas cadastradas aparecerão aqui.'}</p>
+                        <p>{mensagemVazia}</p>
                     </div>
                 ) : (
                     <section className="rotas-list" aria-label="Itinerários">
                         {rotasVisiveis.map((rota) => (
-                            <article className={`rota-card${rota.ativa ? '' : ' rota-card-inativa'}`} key={rota.id}>
+                            <article
+                                className={`rota-card${rota.ativa ? '' : ' rota-card-inativa'}`}
+                                key={rota.id}
+                            >
                                 <div className="rota-card-header">
                                     <div className="rota-heading">
-                                        <span className="rota-bus-icon" aria-hidden="true">🚌</span>
+                                        <span className="rota-bus-icon" aria-hidden="true">
+                                            🚌
+                                        </span>
                                         <div>
                                             <div className="rota-title-line">
                                                 <h2>{rota.nome}</h2>
-                                                <span className={`rota-status ${rota.ativa ? 'status-ativa' : 'status-inativa'}`}>
+                                                <span
+                                                    className={`rota-status ${
+                                                        rota.ativa ? 'status-ativa' : 'status-inativa'
+                                                    }`}
+                                                >
                                                     {rota.ativa ? 'Ativa' : 'Inativa'}
                                                 </span>
                                             </div>
@@ -267,9 +460,13 @@ export default function Rotas() {
                                     </div>
                                     {podeGerenciar && (
                                         <div className="rota-actions">
-                                            <button className="rota-edit-button" onClick={() => abrirCadastro(rota)}>Editar</button>
                                             <button
-                                                className={`rota-status-button ${rota.ativa ? 'status-button-disable' : 'status-button-enable'}`}
+                                                type="button"
+                                                className={`rota-status-button ${
+                                                    rota.ativa
+                                                        ? 'status-button-disable'
+                                                        : 'status-button-enable'
+                                                }`}
                                                 onClick={() => alternarStatus(rota)}
                                             >
                                                 {rota.ativa ? 'Inativar' : 'Reativar'}
@@ -281,121 +478,65 @@ export default function Rotas() {
                                 <div className="rota-itinerary">
                                     <div className="rota-itinerary-title">
                                         <h3>Itinerário completo</h3>
-                                        <span>{rota.paradas.length} {rota.paradas.length === 1 ? 'parada' : 'paradas'}</span>
+                                        <span>
+                                            {rota.paradas.length}{' '}
+                                            {rota.paradas.length === 1 ? 'parada' : 'paradas'}
+                                        </span>
                                     </div>
                                     <ol>
-                                        {rota.paradas.map((parada, index) => (
-                                            <li key={parada.id}>
-                                                <span className={`rota-stop-marker${index === rota.paradas.length - 1 ? ' rota-stop-final' : ''}`}>
-                                                    {index === rota.paradas.length - 1 ? '🏫' : index + 1}
-                                                </span>
-                                                <div className="rota-stop-location">
-                                                    <strong>{parada.local}</strong>
-                                                    <span>{index === rota.paradas.length - 1 ? 'Destino' : 'Ponto de embarque'}</span>
-                                                </div>
-                                                <div className="rota-stop-times">
-                                                    <span><small>Embarque</small><strong>{parada.embarque || '—'}</strong></span>
-                                                    <span><small>Desembarque</small><strong>{parada.desembarque || '—'}</strong></span>
-                                                </div>
-                                            </li>
-                                        ))}
+                                        {rota.paradas.map((parada, index) => {
+                                            const ehDestinoFinal =
+                                                index === rota.paradas.length - 1;
+                                            return (
+                                                <li key={parada.id}>
+                                                    <span
+                                                        className={`rota-stop-marker${
+                                                            ehDestinoFinal ? ' rota-stop-final' : ''
+                                                        }`}
+                                                    >
+                                                        {ehDestinoFinal ? '🏫' : index + 1}
+                                                    </span>
+                                                    <div className="rota-stop-location">
+                                                        <strong>{parada.local}</strong>
+                                                        <span>
+                                                            {ehDestinoFinal
+                                                                ? 'Destino'
+                                                                : 'Ponto de embarque'}
+                                                        </span>
+                                                    </div>
+                                                    <div className="rota-stop-times">
+                                                        <span>
+                                                            <small>Embarque</small>
+                                                            <strong>{parada.embarque || '—'}</strong>
+                                                        </span>
+                                                        <span>
+                                                            <small>Desembarque</small>
+                                                            <strong>{parada.desembarque || '—'}</strong>
+                                                        </span>
+                                                    </div>
+                                                </li>
+                                            );
+                                        })}
                                     </ol>
                                 </div>
                             </article>
                         ))}
                     </section>
                 )}
+
+                <MapaMonteiro vansAtivas={vansEmRota} />
             </main>
 
-            {modalAberto && (
-                <div className="rotas-modal-backdrop" onMouseDown={(event) => {
-                    if (event.target === event.currentTarget) fecharCadastro();
-                }}>
-                    <section className="rotas-modal" role="dialog" aria-modal="true" aria-labelledby="rota-modal-title">
-                        <header className="rotas-modal-header">
-                            <div>
-                                <span>GERENCIAMENTO DE ROTAS</span>
-                                <h2 id="rota-modal-title">{rotaEmEdicao ? 'Editar rota' : 'Cadastrar nova rota'}</h2>
-                            </div>
-                            <button type="button" className="rotas-modal-close" onClick={fecharCadastro} aria-label="Fechar">×</button>
-                        </header>
-                        <form onSubmit={salvarCadastro}>
-                            {erro && <div className="rotas-alert" role="alert">{erro}</div>}
-                            <div className="rotas-form-grid">
-                                <label>
-                                    Nome da rota
-                                    <input
-                                        required
-                                        maxLength="60"
-                                        value={formulario.nome}
-                                        onChange={(event) => setFormulario((atual) => ({ ...atual, nome: event.target.value }))}
-                                        placeholder="Ex.: Rota Centro"
-                                    />
-                                </label>
-                                <label>
-                                    Turno
-                                    <select
-                                        required
-                                        value={formulario.turno}
-                                        onChange={(event) => setFormulario((atual) => ({ ...atual, turno: event.target.value }))}
-                                    >
-                                        <option value="MANHA">Manhã</option>
-                                        <option value="TARDE">Tarde</option>
-                                        <option value="NOITE">Noite</option>
-                                    </select>
-                                </label>
-
-                                <div className="rotas-stops-section" style={{ gridColumn: '1 / -1' }}>
-                                    <div className="rotas-stops-header">
-                                        <h3>Paradas e itinerário</h3>
-                                        <button type="button" className="rota-add-stop" onClick={adicionarParada}>＋ Adicionar parada</button>
-                                    </div>
-                                    {formulario.paradas.map((parada, index) => (
-                                        <div key={parada.id} className="rotas-stop-row">
-                                            <span className="rotas-stop-index">{index + 1}</span>
-                                            <input
-                                                required
-                                                placeholder="Endereço ou referência da parada"
-                                                value={parada.local}
-                                                onChange={(e) => atualizarParada(parada.id, 'local', e.target.value)}
-                                            />
-                                            <input
-                                                type="time"
-                                                value={parada.embarque}
-                                                onChange={(e) => atualizarParada(parada.id, 'embarque', e.target.value)}
-                                                title="Horário de embarque"
-                                            />
-                                            <input
-                                                type="time"
-                                                value={parada.desembarque}
-                                                onChange={(e) => atualizarParada(parada.id, 'desembarque', e.target.value)}
-                                                title="Horário de desembarque"
-                                            />
-                                            {formulario.paradas.length > 1 && (
-                                                <button
-                                                    type="button"
-                                                    className="rotas-stop-remove"
-                                                    onClick={() => removerParada(parada.id)}
-                                                    title="Remover parada"
-                                                >
-                                                    ×
-                                                </button>
-                                            )}
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-
-                            <footer className="rotas-modal-footer">
-                                <button type="button" className="rotas-secondary-button" onClick={fecharCadastro}>Cancelar</button>
-                                <button type="submit" className="rotas-primary-button" disabled={salvando}>
-                                    {salvando ? 'Salvando...' : (rotaEmEdicao ? 'Salvar alterações' : 'Cadastrar rota')}
-                                </button>
-                            </footer>
-                        </form>
-                    </section>
-                </div>
-            )}
+            <RotasWizardModal
+                aberto={modalAberto}
+                onFechar={fecharCadastro}
+                onRotaCriada={handleRotaCriada}
+                onAbrirNovaEscola={() => {
+                    fecharCadastro();
+                    navigate('/escolas');
+                }}
+                motoristaNome={userName}
+            />
         </div>
     );
 }

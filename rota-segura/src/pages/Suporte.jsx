@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Sidebar from '../pages/Sidebar';
 import api from '../services/api';
 import './Dashboard.css';
@@ -53,8 +53,46 @@ const STATUS_BADGES = {
 
 const STORAGE_KEY_CHAMADOS = '@RotaSegura:chamadosSuporte';
 
+const obterFotoSalva = () => {
+    const direta = localStorage.getItem('@RotaSegura:userPhoto');
+    if (direta) return direta;
+
+    try {
+        const rawUser =
+            localStorage.getItem('@RotaSegura:user') ||
+            sessionStorage.getItem('@RotaSegura:user');
+        if (rawUser) {
+            const parsed = JSON.parse(rawUser);
+            const usuario = parsed?.usuario ?? parsed?.user ?? parsed;
+            return usuario?.foto_url || usuario?.avatar_url || '';
+        }
+    } catch {
+        // ignora erro de parse
+    }
+    return '';
+};
+
+const lerChamadosLocais = () => {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_CHAMADOS);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+};
+
+const salvarChamadosLocais = (lista) => {
+    try {
+        localStorage.setItem(STORAGE_KEY_CHAMADOS, JSON.stringify(lista));
+    } catch (e) {
+        console.warn('Não foi possível salvar chamados localmente:', e);
+    }
+};
+
 export default function Suporte() {
     const fullName = localStorage.getItem('@RotaSegura:userName') || 'Usuário';
+    const [userPhoto, setUserPhoto] = useState(() => obterFotoSalva());
     const [assunto, setAssunto] = useState('');
     const [categoria, setCategoria] = useState('rotas');
     const [mensagem, setMensagem] = useState('');
@@ -66,42 +104,34 @@ export default function Suporte() {
     const [chamados, setChamados] = useState([]);
     const [carregandoChamados, setCarregandoChamados] = useState(true);
 
-    useEffect(() => {
-        carregarChamados();
-    }, []);
-
-    const lerChamadosLocais = () => {
-        try {
-            const raw = localStorage.getItem(STORAGE_KEY_CHAMADOS);
-            const parsed = raw ? JSON.parse(raw) : [];
-            return Array.isArray(parsed) ? parsed : [];
-        } catch {
-            return [];
-        }
-    };
-
-    const salvarChamadosLocais = (lista) => {
-        try {
-            localStorage.setItem(STORAGE_KEY_CHAMADOS, JSON.stringify(lista));
-        } catch (e) {
-            console.warn('Não foi possível salvar chamados localmente:', e);
-        }
-    };
-
-    const carregarChamados = async () => {
+    const carregarChamados = useCallback(async () => {
         setCarregandoChamados(true);
         const locais = lerChamadosLocais();
 
         try {
             const res = await api.get('/api/suporte/chamados');
             const listaApi = Array.isArray(res.data) ? res.data : res.data?.chamados || [];
-            setChamados(listaApi.length > 0 ? listaApi : locais);
+
+            if (listaApi.length > 0) {
+                const idsApi = new Set(listaApi.map((item) => String(item.id)));
+                const extrasLocais = locais.filter((item) => !idsApi.has(String(item.id)));
+                const mesclada = [...listaApi, ...extrasLocais];
+                setChamados(mesclada);
+                salvarChamadosLocais(mesclada);
+            } else {
+                setChamados(locais);
+            }
         } catch {
             setChamados(locais);
         } finally {
             setCarregandoChamados(false);
         }
-    };
+    }, []);
+
+    useEffect(() => {
+        setUserPhoto(obterFotoSalva());
+        carregarChamados();
+    }, [carregarChamados]);
 
     const getInitials = (name) => {
         if (!name || name === 'Usuário') return 'US';
@@ -122,6 +152,14 @@ export default function Suporte() {
             year: 'numeric',
             hour: '2-digit',
             minute: '2-digit'
+        });
+    };
+
+    const adicionarChamado = (registro) => {
+        setChamados((prev) => {
+            const atualizados = [registro, ...prev];
+            salvarChamadosLocais(atualizados);
+            return atualizados;
         });
     };
 
@@ -161,9 +199,7 @@ export default function Suporte() {
                 criado_em: criado.criado_em || novoChamadoLocal.criado_em
             };
 
-            const atualizados = [registroFinal, ...chamados];
-            setChamados(atualizados);
-            salvarChamadosLocais(atualizados);
+            adicionarChamado(registroFinal);
 
             setSucesso(
                 `Confirmação de recebimento: seu chamado #${registroFinal.id} foi registrado com sucesso e encaminhado à equipe administrativa.`
@@ -175,9 +211,7 @@ export default function Suporte() {
             const statusHttp = err?.response?.status;
 
             if (semRespostaServidor || statusHttp === 404 || statusHttp === 501) {
-                const atualizados = [novoChamadoLocal, ...chamados];
-                setChamados(atualizados);
-                salvarChamadosLocais(atualizados);
+                adicionarChamado(novoChamadoLocal);
 
                 setSucesso(
                     `Confirmação de recebimento: chamado #${novoChamadoLocal.id} registrado localmente (servidor de suporte indisponível no momento).`
@@ -221,7 +255,23 @@ export default function Suporte() {
                         <p>Consulte dúvidas frequentes, abra chamados e acompanhe o atendimento.</p>
                     </div>
                     <div className="header-user-actions">
-                        <div className="user-avatar-initials">{getInitials(fullName)}</div>
+                        <div className="user-avatar-initials" style={{ overflow: 'hidden' }}>
+                            {userPhoto ? (
+                                <img
+                                    src={userPhoto}
+                                    alt={`Foto de ${fullName}`}
+                                    style={{
+                                        width: '100%',
+                                        height: '100%',
+                                        objectFit: 'cover',
+                                        display: 'block'
+                                    }}
+                                    onError={() => setUserPhoto('')}
+                                />
+                            ) : (
+                                getInitials(fullName)
+                            )}
+                        </div>
                     </div>
                 </header>
 

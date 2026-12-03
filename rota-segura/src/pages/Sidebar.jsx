@@ -1,25 +1,63 @@
 import React from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import api from '../services/api';
+import './Dashboard.css';
+
+function limparSessaoSidebar() {
+    const chavesLocal = [
+        '@RotaSegura:token',
+        '@RotaSegura:accessToken',
+        '@RotaSegura:user',
+        '@RotaSegura:userName',
+        '@RotaSegura:userRole',
+        '@RotaSegura:userPhoto',
+        '@RotaSegura:loginEmail',
+    ];
+    const chavesSession = [
+        '@RotaSegura:token',
+        '@RotaSegura:accessToken',
+        '@RotaSegura:user',
+        '@RotaSegura:userName',
+        '@RotaSegura:userRole',
+        '@RotaSegura:loginEmail',
+    ];
+
+    chavesLocal.forEach((chave) => localStorage.removeItem(chave));
+    chavesSession.forEach((chave) => sessionStorage.removeItem(chave));
+}
 
 export default function Sidebar() {
     const navigate = useNavigate();
     const location = useLocation();
-    const userRole = localStorage.getItem('@RotaSegura:userRole') || 'responsavel';
 
-    const handleLogout = () => {
-        localStorage.removeItem('@RotaSegura:token');
-        localStorage.removeItem('@RotaSegura:userName');
-        localStorage.removeItem('@RotaSegura:userRole');
-        navigate('/', { replace: true });
+    const handleLogout = async () => {
+        let mensagem = 'Logout realizado com sucesso!';
+
+        try {
+            const res = await api.post('/api/auth/logout');
+            if (res?.data?.message) {
+                mensagem = res.data.message;
+            }
+        } catch {
+            // Mantém o encerramento local mesmo se a API não responder
+        }
+
+        limparSessaoSidebar();
+        sessionStorage.setItem('@RotaSegura:logoutMessage', mensagem);
+        navigate('/', {
+            replace: true,
+            state: { logoutMessage: mensagem },
+        });
     };
 
-    const isActive = (path) => location.pathname === path ? 'nav-item active' : 'nav-item';
+    const isActive = (path) => (location.pathname === path ? 'nav-item active' : 'nav-item');
 
     return (
         <aside className="dashboard-sidebar">
             <div className="sidebar-logo">
                 <h2>RotaSegura</h2>
             </div>
+
             <nav className="sidebar-nav">
                 <Link to="/dashboard" className={isActive('/dashboard')}>
                     <span className="nav-icon">🏠</span> Início
@@ -27,21 +65,21 @@ export default function Sidebar() {
                 <Link to="/rotas" className={isActive('/rotas')}>
                     <span className="nav-icon">🚌</span> Rotas
                 </Link>
-                
-                {userRole !== 'estudante' && (
-                    <Link to="/estudantes" className={isActive('/estudantes')}>
-                        <span className="nav-icon">👤</span> Estudantes
-                    </Link>
-                )}
-
+                <Link to="/escolas" className={isActive('/escolas')}>
+                    <span className="nav-icon">🏫</span> Escolas
+                </Link>
+                <Link to="/estudantes" className={isActive('/estudantes')}>
+                    <span className="nav-icon">👤</span> Estudantes
+                </Link>
                 <Link to="/historico" className={isActive('/historico')}>
                     <span className="nav-icon">📋</span> Histórico
                 </Link>
-
                 <Link to="/acompanhamento" className={isActive('/acompanhamento')}>
                     <span className="nav-icon">📍</span> Acompanhamento
                 </Link>
-
+                <Link to="/pagamentos" className={isActive('/pagamentos')}>
+                    <span className="nav-icon">💳</span> Pagamentos
+                </Link>
                 <Link to="/notificacoes" className={isActive('/notificacoes')}>
                     <span className="nav-icon">🔔</span> Notificações
                 </Link>
@@ -52,14 +90,10 @@ export default function Sidebar() {
                     <span className="nav-icon">💬</span> Suporte
                 </Link>
 
-                <button 
-                    onClick={handleLogout} 
+                <button
+                    type="button"
+                    onClick={handleLogout}
                     className="nav-item btn-logout"
-                    style={{ 
-                        background: 'none', border: 'none', width: '100%', 
-                        textAlign: 'left', cursor: 'pointer', color: '#ff6b6b', 
-                        marginTop: 'auto', display: 'flex', alignItems: 'center', padding: '12px 16px' 
-                    }}
                 >
                     <span className="nav-icon">🚪</span> Sair
                 </button>
