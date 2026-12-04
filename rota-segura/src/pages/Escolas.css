@@ -1,0 +1,333 @@
+.escolas-main {
+    background-color: #fbfaf6;
+    min-height: 100vh;
+    padding: 28px 36px;
+}
+
+.escolas-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+}
+
+.escolas-header h1 {
+    font-size: 24px;
+    font-weight: 700;
+    color: #1f1a14;
+    margin: 0 0 4px 0;
+}
+
+.escolas-header p {
+    font-size: 13px;
+    color: #8c8275;
+    margin: 0;
+}
+
+.btn-escola-primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background-color: #56b9c8;
+    color: #ffffff;
+    border: none;
+    border-radius: 10px;
+    padding: 10px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.2s ease;
+}
+
+.btn-escola-primary:hover {
+    background-color: #43a6b5;
+}
+
+.escolas-search-box {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: #ffffff;
+    border: 1px solid #e6dfd3;
+    border-radius: 12px;
+    padding: 12px 16px;
+    margin-bottom: 28px;
+}
+
+.escolas-search-box input {
+    border: none;
+    outline: none;
+    width: 100%;
+    font-size: 14px;
+    color: #1f1a14;
+    background: transparent;
+}
+
+.escolas-alert {
+    background: #fee2e2;
+    color: #991b1b;
+    padding: 12px 16px;
+    border-radius: 10px;
+    margin-bottom: 20px;
+    font-size: 14px;
+}
+
+.escolas-empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 72px 20px;
+}
+
+.empty-school-icon {
+    font-size: 46px;
+    opacity: 0.45;
+    margin-bottom: 12px;
+}
+
+.escolas-empty-state h2 {
+    font-size: 17px;
+    font-weight: 600;
+    color: #5c5346;
+    margin: 0 0 6px 0;
+}
+
+.escolas-empty-state p {
+    font-size: 14px;
+    color: #9c9183;
+    margin: 0 0 20px 0;
+}
+
+.escolas-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+    gap: 18px;
+}
+
+.escola-card {
+    background: #ffffff;
+    border: 1px solid #e6dfd3;
+    border-radius: 14px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.escola-card-top {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.escola-icon-badge {
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+    background: #e3f4f7;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    flex-shrink: 0;
+}
+
+.escola-card-info h3 {
+    margin: 0 0 4px 0;
+    font-size: 16px;
+    color: #1f1a14;
+}
+
+.escola-card-info p {
+    margin: 0;
+    font-size: 13px;
+    color: #7c7265;
+}
+
+.escola-card-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+    color: #5c5346;
+    border-top: 1px solid #f2ece2;
+    padding-top: 12px;
+}
+
+.escola-card-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+}
+
+.btn-card-edit,
+.btn-card-delete {
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid #e6dfd3;
+    background: #ffffff;
+}
+
+.btn-card-edit {
+    color: #2563eb;
+}
+
+.btn-card-delete {
+    color: #dc2626;
+}
+
+/* Modal */
+.escola-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 1000;
+}
+
+.escola-modal {
+    background: #ffffff;
+    border-radius: 18px;
+    width: 100%;
+    max-width: 490px;
+    overflow: hidden;
+    box-shadow: 0 20px 45px rgba(15, 23, 42, 0.2);
+}
+
+.escola-modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px 24px;
+    background: linear-gradient(135deg, #eef9fb 0%, #ffffff 100%);
+    border-bottom: 1px solid #efe9df;
+}
+
+.modal-title-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.modal-school-badge {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: #d8f1f5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+}
+
+.escola-modal-header h2 {
+    margin: 0;
+    font-size: 18px;
+    color: #1f1a14;
+}
+
+.escola-modal-header p {
+    margin: 2px 0 0 0;
+    font-size: 13px;
+    color: #8c8275;
+}
+
+.modal-close-btn {
+    border: none;
+    background: transparent;
+    font-size: 24px;
+    color: #7c7265;
+    cursor: pointer;
+}
+
+.escola-modal-form {
+    padding: 20px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.escola-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.escola-field > span {
+    font-size: 13px;
+    font-weight: 600;
+    color: #4a4238;
+}
+
+.input-with-icon {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border: 1.5px solid #e6dfd3;
+    border-radius: 12px;
+    padding: 10px 14px;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.input-with-icon:focus-within {
+    border-color: #f3c45d;
+    box-shadow: 0 0 0 3px rgba(243, 196, 93, 0.22);
+}
+
+.input-with-icon input {
+    border: none;
+    outline: none;
+    width: 100%;
+    font-size: 14px;
+    color: #1f1a14;
+    background: transparent;
+}
+
+.escola-time-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+}
+
+.escola-modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 8px;
+    padding-top: 16px;
+    border-top: 1px solid #f2ece2;
+}
+
+.btn-escola-cancel {
+    background: #fbfaf6;
+    color: #5c5346;
+    border: 1px solid #e6dfd3;
+    border-radius: 10px;
+    padding: 10px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn-escola-submit {
+    background: #8ad3de;
+    color: #ffffff;
+    border: none;
+    border-radius: 10px;
+    padding: 10px 20px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn-escola-submit:hover {
+    background: #56b9c8;
+}
